@@ -1,5 +1,7 @@
 import numpy as np
 import mpmath as mp
+import cmath as cm
+import math
 import scipy as sp
 import warnings
 from .lt_fptd import lt_fptd   
@@ -36,8 +38,10 @@ def ppf(m_ord, n_ord, v, D, x0, r, tval, correction = True):
     """
     #STEP 1: Pade Approximation
     #Compute for the m+n-th Taylor approximants
-    lt_fpt = lambda s: lt_fptd(v, D, -s, x0, r)
-    g = np.array([float(mp.diff(lt_fpt, 0, i)/mp.fac(i)) for i in range(m_ord+n_ord+1)])
+    # def lt_fpt(s):
+    #     return float(lt_fptd(v,D,s,x0,r))
+    lt_fpt = lambda s: lt_fptd(v, D, s, x0, r)
+    g = np.array([float(mp.diff(lt_fpt, 0, i)/mp.fac(i)) for i in range(int(m_ord+n_ord+1))])
     
     #Solve for the numerator and denominator coefficients of the Pade approximation
     M = np.zeros((n_ord, n_ord))
@@ -68,16 +72,63 @@ def ppf(m_ord, n_ord, v, D, x0, r, tval, correction = True):
     
     #STEP 2: Partial fraction decomposition
     #Partial fraction decomposition performed via residue theorem
-    gammaj, alphaj, coeffj = sp.signal.residue(np.flip(a), np.flip(b))
+    gammaj, alphaj, _ = sp.signal.residue(np.flip(a), np.flip(b), tol = 1e-30)
     
-    rt_checker = sp.signal.unique_roots(alphaj)
-    alphaj2 = np.repeat(rt_checker[0], rt_checker[1])
-    facterm = np.concatenate([np.arange(1,i+1) for i in rt_checker[1]])
+    realgammaj = []
+    compgammaj = []
     
+    realalphaj = []
+    compalphaj = []
+    
+    for i in range(n_ord):
+        if alphaj[i]<0:
+            if np.iscomplex(alphaj[i]):
+                compgammaj.append(gammaj[i])
+                compalphaj.append(alphaj[i])
+            else:
+                realgammaj.append(np.real(gammaj[i]))
+                realalphaj.append(np.real(alphaj[i]))
+    
+    real_rt_checker, real_mult = sp.signal.unique_roots(realalphaj, tol = 1e-30)
+    
+    phigammaj = []
+    mgammaj = []
+    sigmagammaj = []
+    omegagammaj = []
+    
+    for i, num in enumerate(compgammaj):
+        conjnum = np.conj(num)
+        conjpairs = []
+        for j in range(i+1, len(compgammaj)):
+            if np.isclose(conjnum, compgammaj[j], atol = 1e-30):
+                conjpairs.append(compgammaj[j])
+                
+                kgj, pgj = cm.polar(num)
+                mgammaj.append(2*kgj)
+                phigammaj.append(pgj)
+                
+                sigmagammaj.append(np.real(compalphaj[j]))
+                omegagammaj.append(np.abs(np.imag(compalphaj[j])))
+                
+            if len(conjpairs) > 1:
+                raise Exception("Found repeating complex roots!")
+
     #STEP 3: Inversion
     def inversion(t):
-        val = -(gammaj/sp.special.factorial(facterm)) * (t**(facterm-1)) * np.exp(-alphaj2 * t)
-        return np.real(np.sum(val))
+        valreal = np.zeros(len(realalphaj))
+        for j in range(len(real_rt_checker)):
+            valreal_i = np.zeros(real_mult[j])
+            for i in range(real_mult[j]):
+                valreal_i[i] = float((realgammaj[j]/mp.fac((i+1)-1)) * (t**((i+1)-1)) * mp.exp(realalphaj[j] * t))
+            valreal[j] = np.sum(valreal_i)
+            # val[j] = b[j]*alphaj[j]*np.exp(-alphaj[j]*t)
+        
+        valcomp = np.zeros(len(phigammaj))
+        for j in range(len(phigammaj)):
+            valcomp[j] = float((mgammaj[j])*mp.exp(sigmagammaj[j]*t)*mp.cos(omegagammaj[j]*t + phigammaj[j]))
+        
+        val = np.sum(valreal) + np.sum(valcomp)
+        return float(val)
     
     inversion_vec = np.vectorize(inversion)
     
@@ -95,15 +146,15 @@ def ppf(m_ord, n_ord, v, D, x0, r, tval, correction = True):
         
         #Correction 3: Smoothing near the origin/removal of erratic modes
         def diff_inversion(t):
-            val = -(gammaj/sp.special.factorial(facterm)) * (t**(facterm-1)) * np.exp(-alphaj2 * t) * ((facterm-1)/t-alphaj2)
-            return np.real(np.sum(val))
+            t = float(np.atleast_1d(t)[0])
+            return float(mp.diff(inversion, t, 1))
         
         def diff2_inversion(t):
-            val = -(gammaj/sp.special.factorial(facterm)) * (t**(facterm-1)) * np.exp(-alphaj2 * t) * ((((facterm-1)/(t**2))*(facterm-2-(2*alphaj2*t))) + alphaj2**2)
-            return np.real(np.sum(val))
+            t = float(np.atleast_1d(t)[0])
+            return float(mp.diff(inversion, t, 2))
         
         def modrootfinder(tg):
-            root = sp.optimize.fsolve(lambda t: diff_inversion(t), tg)[0]
+            root = sp.optimize.fsolve(lambda t: diff_inversion(t),float(tg))[0]
             check = np.isclose(diff_inversion(root), 0)
             if check:
                 return root
@@ -115,7 +166,7 @@ def ppf(m_ord, n_ord, v, D, x0, r, tval, correction = True):
         for tg in np.linspace(0, ana_mfpt, 100):
             try:
                 rootvals.append(modrootfinder(tg))
-            except:
+            except ValueError:
                 pass
         warnings.resetwarnings()
         
