@@ -7,7 +7,7 @@ import warnings
 from .lt_fptd import lt_fptd   
 from .mfpt import mfpt   
 
-def ppf(m_ord, n_ord, v, D, x0, r, tval, correction = True):
+def ppf(m_ord, n_ord, v, D, x0, r, tval, correction = True, verbose = False):
     """
     Perform the Pade-partial fraction approximation to invert a Laplace transform of the bounded and biased Brownian trajectory with stochastic resetting
 
@@ -80,15 +80,20 @@ def ppf(m_ord, n_ord, v, D, x0, r, tval, correction = True):
     realalphaj = []
     compalphaj = []
     
+    unstable_alpha = []
+
     for i in range(n_ord):
-        if alphaj[i]<0:
+        if np.real(alphaj[i])<0:
             if np.iscomplex(alphaj[i]):
                 compgammaj.append(gammaj[i])
                 compalphaj.append(alphaj[i])
             else:
                 realgammaj.append(np.real(gammaj[i]))
                 realalphaj.append(np.real(alphaj[i]))
-    
+        else:
+            unstable_alpha.append(alphaj[i])
+    if len(unstable_alpha)>0 and verbose:
+        print(f"Dropping {len(unstable_alpha)} roots with Re(alpha)>0")
     real_rt_checker, real_mult = sp.signal.unique_roots(realalphaj, tol = 1e-30)
     
     phigammaj = []
